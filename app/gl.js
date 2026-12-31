@@ -17,7 +17,7 @@ function curveTable(f) {
 function lookAt(m, s, frame) { const o = new Float32Array(S.n.length); for (let i = 0; i < o.length; i++) o[i] = S.disc.includes(i) ? (s > .02 ? m.v[i] : S.n[i]) : S.n[i] + (m.v[i] - S.n[i]) * s; if (!frame) o[PI.FRAME] = 0; return o; }
 function frameInset(t, w, h) { const a = x => [x, x, x, x], v = h >= w; return [a(0), a(.03), a(.055), [.055, .2, .055, .065], a(.17), v ? [.12, .02, .12, .02] : [.02, .12, .02, .12], a(.03), a(.09), v ? [0, .09, 0, .09] : [0, .07, 0, .07], a(.055)][t] || a(0); }
 function aspectCrop(w, h, r) { if (!(r > 0)) return [0, 0, 1, 1]; const t = w <= h ? r : 1 / r, c = w / h; if (Math.abs(c - t) < .003) return [0, 0, 1, 1]; if (c > t) { const k = t / c; return [(1 - k) / 2, 0, (1 + k) / 2, 1]; } const k = c / t; return [0, (1 - k) / 2, 1, (1 + k) / 2]; }
-const newRecipe = () => ({ mood: 'natural', strength: 1, frame: true, adj: S.adj.map(() => 0), optic: 0, amt: .5, ox: .5, oy: .5, osize: .3, keyV: 0, keyH: 0, str: 0, crop: [0, 0, 1, 1], aspect: 0, rot: 0, flip: false, seed: Math.random(), date: '', zoom: 1, look: null, fil: null, pad: [0, 0, 0], cut: null, spots: [], heal: [] });
+const newRecipe = () => ({ mood: 'natural', strength: 1, frame: true, adj: S.adj.map(() => 0), optic: 0, amt: .5, ox: .5, oy: .5, osize: .3, keyV: 0, keyH: 0, str: 0, crop: [0, 0, 1, 1], aspect: 0, rot: 0, flip: false, seed: Math.random(), date: '', zoom: 1, look: null, mix: null, note: false, fil: null, pad: [0, 0, 0], cut: null, spots: [], heal: [] });
 /* pad = [ซ้ายขวา, บนล่าง, ละลายหลัง, แยกคน, ฉากหลังซ้ายขวา, ฉากหลังบนล่าง] รูปเก่ามีแค่ 3 ค่าแรก
    cut = { mood, pos, ang, soft, motion } สองมูดในภาพเดียว  spots = จุดที่แก้ [เส้น, x, y, ขนาด, มุม, นุ่ม, สว่าง, คอนทราสต์, สด, อุ่น] พิกัดบนภาพที่หมุนแล้วก่อนครอป y ลง */
 const wantsPerson = r => { const p = r.pad || []; return (p[2] || 0) > 0 || !!p[3] && (p[0] !== p[4] || p[1] !== p[5]) || r.optic === 2; };
@@ -26,7 +26,15 @@ const spotTurn = s => { const o = [...s]; o[1] = 1 - s[2]; o[2] = s[1]; o[4] = s
 const cutReach = (c, w, h) => { const a = c.ang * Math.PI / 180, e = Math.abs(Math.cos(a)) * w / h + Math.abs(Math.sin(a)); return e + 2 * Math.max(c.soft * .5 * e, .0008); };
 const cutGrip = (c, w, h) => { const a = c.ang * Math.PI / 180, s = (c.pos - .5) * cutReach(c, w, h) * h; return [w / 2 + Math.cos(a) * s, h / 2 - Math.sin(a) * s]; };
 const cutDrag = (c, x, y, w, h) => { const a = c.ang * Math.PI / 180; return { ...c, pos: clamp(.5 + ((x - w / 2) * Math.cos(a) - (y - h / 2) * Math.sin(a)) / h / cutReach(c, w, h), .02, .98) }; };
-const moodOf = r => { const m = MOODS[r.mood] || MOODS.natural; return r.look ? { ...m, ...r.look } : m; };
+const baseOf = r => { const m = MOODS[r.mood] || MOODS.natural; return r.look ? { ...m, ...r.look } : m; };
+/* ผสมมูดทีละชั้น: 0 สี 1 เนื้อภาพ 2 ร่องรอย 3 กรอบ id ว่าง = ของมูดฐาน (คู่กับ Mixer.apply ใน Mix.kt) */
+const mixOn = x => !!x && (x.id.some(Boolean) || x.amt.some(a => a !== 1)), mixCopy = x => x ? { id: [...x.id], amt: [...x.amt] } : { id: ['', '', '', ''], amt: [1, 1, 1] };
+let mixC = new Map;
+function moodOf(r) {
+  const m = baseOf(r), x = r.mix; if (!mixOn(x)) return m; const key = 'mix|' + m.id + '|' + x.id + '|' + x.amt, had = mixC.get(key); if (had && had.from === m.v) return had.o;
+  const o = { ...m, id: key, v: [...m.v] }; S.mix.forEach((l, k) => { const c = l.ch.find(c => c.id === x.id[k]), a = x.amt[k] ?? 1; if (!c && a === 1) return; for (const p of l.ps) { const s = c ? c.v[p] ?? S.n[p] : m.v[p]; o.v[p] = S.disc.includes(p) ? (a > .02 ? s : S.n[p]) : a === 1 ? s : S.n[p] + (s - S.n[p]) * a; } if (!k) { const q = c || m; o.c = q.c ? q.c.map(z => z.map((y, i) => i % 2 ? z[i - 1] + (y - z[i - 1]) * a : y)) : undefined; o.h = q.h ? q.h.map(y => y * a) : undefined; } });
+  if (mixC.size > 80) mixC.clear(); mixC.set(key, { o, from: m.v }); return o;
+}
 
 class Engine {
   constructor(canvas) {
@@ -95,7 +103,7 @@ class Engine {
     const c = r.cut; if (!c?.mood || c.motion && !this.layer) return this.ins = this.one(d, r, time, target, max), this.ins;
     /* มูดที่สองใช้กรอบและวันที่ของมูดแรก รอยต่อจึงไม่เหลื่อม */
     const like = lookAt(moodOf(r), r.strength, r.frame), o = this.outSize(d, Math.round(like[PI.FRAME]), max), L = c.motion ? this.layD = this.withSrc(this.layer, () => this.develop({ ...r, adj: S.adj.map(() => 0), optic: 0, pad: [0, 0, 0], cut: null, spots: [] }, Math.min(max, 2048), false, this.layD, true)) : null;
-    this.mA = this.fbo(this.mA, o.w, o.h, false, false); this.mB = this.fbo(this.mB, o.w, o.h, false, false); this.one(d, r, time, this.mA, max); this.one(d, { ...r, mood: c.mood, look: null }, time, this.mB, max, like);
+    this.mA = this.fbo(this.mA, o.w, o.h, false, false); this.mB = this.fbo(this.mB, o.w, o.h, false, false); this.one(d, r, time, this.mA, max); this.one(d, { ...r, mood: c.mood, look: null, mix: null }, time, this.mB, max, like);
     if (target === null && (this.cv.width !== o.w || this.cv.height !== o.h)) { this.cv.width = o.w; this.cv.height = o.h; }
     this.bind(target); this.use('cut').tex('uA', this.mA.t).tex('uB', this.mB.t).tex('uMask', L ? L.t : this.black).f('uInset', ...o.ins).f('uCut', c.pos, c.ang * Math.PI / 180, c.soft, c.motion ? 1 : 0).f('uSize', d.w, d.h).draw(); return this.ins = o;
   }
@@ -117,8 +125,10 @@ class Engine {
   show(r, time, max) { this.dev = this.develop(r, max, false, this.dev); return this.mood(this.dev, r, time, null, 4096); }
   /* รูปย่อของมูด: ใช้ dev ภาพเล็กร่วมกันทุกมูด */
   thumbBase(r) { this.small = this.develop({ ...r, aspect: .75, pad: [r.pad?.[0] || 0, r.pad?.[1] || 0, 0], cut: null, spots: [] }, 200, false, this.small, true); }
+  /* id ขึ้นต้น ~ = ตัวเลือกในถาดผสม "~ชั้น:ตัวเลือก" */
   thumb(r, id, ctx) {
-    const gl = this.gl, o = this.outSize(this.small, Math.round(r.frame ? MOODS[id].v[PI.FRAME] : 0), 200); this.tf = this.fbo(this.tf, o.w, o.h, false, false); this.mood(this.small, { ...r, mood: id, look: null, fil: null, strength: 1, date: '', cut: null }, 0, this.tf, 200);
+    const own = id[0] === '~', k = +id[1]; if (own) { const x = mixCopy(r.mix); x.id[k] = id.slice(3); if (k < 3) x.amt[k] = 1; r = { ...r, mix: x, frame: k === 3 }; } else r = { ...r, mood: id, look: null, mix: null };
+    const gl = this.gl, o = this.outSize(this.small, Math.round(r.frame ? moodOf(r).v[PI.FRAME] : 0), 200); this.tf = this.fbo(this.tf, o.w, o.h, false, false); this.mood(this.small, { ...r, fil: null, strength: 1, date: '', cut: null }, 0, this.tf, 200);
     const a = new Uint8ClampedArray(o.w * o.h * 4); gl.readPixels(0, 0, o.w, o.h, gl.RGBA, gl.UNSIGNED_BYTE, a); const im = new ImageData(o.w, o.h), row = o.w * 4; for (let y = 0; y < o.h; y++) im.data.set(a.subarray(y * row, y * row + row), (o.h - 1 - y) * row); ctx.canvas.width = o.w; ctx.canvas.height = o.h; ctx.putImageData(im, 0, 0);
   }
   /* วาดเต็มความละเอียดลงจอแล้วคัดลอกออกในจังหวะเดียว จอจึงไม่กะพริบ */

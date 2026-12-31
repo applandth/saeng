@@ -8,7 +8,7 @@ const Suggest = {
   /* จานแสงที่เหมาะกับภาพ (คู่กับ Suggest.pad) */
   pad: s => s.mean < .2 ? [-.15, -.15] : s.sd > .29 ? [0, -.35] : s.sd < .12 ? [.3, .3] : s.mean > .7 ? [.1, .2] : [.1, .05],
   words: id => Object.entries(SAENG.words).filter(([k]) => SAENG.sug[k].includes(id)).map(x => x[1]).join(' '),
-  match(m, q) { const k = SAENG.kinds.find(k => k[0] === m.k), l = [m.en, m.th, m.y || '', ...(k || []), this.words(m.id)].map(x => String(x).toLowerCase()); return q.trim().toLowerCase().split(/\s+/).every(w => l.some(x => x.includes(w))); }
+  match(m, q) { const k = SAENG.kinds.find(k => k[0] === m.k), g = SAENG.looks.find(g => g[0] === m.g), l = [m.en, m.th, m.y || '', ...(k || []).slice(1), ...(g || []).slice(1), ...(m.d || []), this.words(m.id)].map(x => String(x).toLowerCase()); return q.trim().toLowerCase().split(/\s+/).every(w => l.some(x => x.includes(w))); }
 };
 
 /* ดักจังหวะ: ส่วนของภาพที่ต่างจากพื้นหลังหลังหักแสงที่เปลี่ยนทั้งภาพ (คู่กับ Motion ใน Jobs.kt) */
