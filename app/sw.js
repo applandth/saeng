@@ -1,5 +1,5 @@
 // เน็ตมาก่อนเพื่อให้ได้รุ่นใหม่เสมอ ไม่มีเน็ตหรือช้าเกิน 4 วินาทีใช้ของที่เก็บไว้
-const C = 'saeng-0.2.9', F = ['./', 'app.css', 'data.js', 'gl.js', 'app.js', 'manifest.webmanifest', 'icon180.png', '../img/icon.png', '../fonts/plex_regular.ttf', '../fonts/plex_semibold.ttf', ...[1, 2, 3, 4, 5].flatMap(n => [`img/${n}.jpg`, `img/t${n}.jpg`])];
+const C = 'saeng-0.3.0', F = ['./', 'app.css', 'data.js', 'gl.js', 'heal.js', 'match.js', 'person.js', 'team.js', 'person.bin', 'app.js', 'manifest.webmanifest', 'icon180.png', '../img/icon.png', '../fonts/plex_regular.ttf', '../fonts/plex_semibold.ttf', ...[1, 2, 3, 4, 5].flatMap(n => [`img/${n}.jpg`, `img/t${n}.jpg`])];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(F)).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('saeng-') && x !== C).map(x => caches.delete(x)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {

@@ -17,7 +17,15 @@ function curveTable(f) {
 function lookAt(m, s, frame) { const o = new Float32Array(S.n.length); for (let i = 0; i < o.length; i++) o[i] = S.disc.includes(i) ? (s > .02 ? m.v[i] : S.n[i]) : S.n[i] + (m.v[i] - S.n[i]) * s; if (!frame) o[PI.FRAME] = 0; return o; }
 function frameInset(t, w, h) { const a = x => [x, x, x, x], v = h >= w; return [a(0), a(.03), a(.055), [.055, .2, .055, .065], a(.17), v ? [.12, .02, .12, .02] : [.02, .12, .02, .12], a(.03), a(.09), v ? [0, .09, 0, .09] : [0, .07, 0, .07], a(.055)][t] || a(0); }
 function aspectCrop(w, h, r) { if (!(r > 0)) return [0, 0, 1, 1]; const t = w <= h ? r : 1 / r, c = w / h; if (Math.abs(c - t) < .003) return [0, 0, 1, 1]; if (c > t) { const k = t / c; return [(1 - k) / 2, 0, (1 + k) / 2, 1]; } const k = c / t; return [0, (1 - k) / 2, 1, (1 + k) / 2]; }
-const newRecipe = () => ({ mood: 'natural', strength: 1, frame: true, adj: S.adj.map(() => 0), optic: 0, amt: .5, ox: .5, oy: .5, osize: .3, keyV: 0, keyH: 0, str: 0, crop: [0, 0, 1, 1], aspect: 0, rot: 0, flip: false, seed: Math.random(), date: '', zoom: 1, look: null, fil: null });
+const newRecipe = () => ({ mood: 'natural', strength: 1, frame: true, adj: S.adj.map(() => 0), optic: 0, amt: .5, ox: .5, oy: .5, osize: .3, keyV: 0, keyH: 0, str: 0, crop: [0, 0, 1, 1], aspect: 0, rot: 0, flip: false, seed: Math.random(), date: '', zoom: 1, look: null, fil: null, pad: [0, 0, 0], cut: null, spots: [], heal: [] });
+/* pad = [ซ้ายขวา, บนล่าง, ละลายหลัง, แยกคน, ฉากหลังซ้ายขวา, ฉากหลังบนล่าง] รูปเก่ามีแค่ 3 ค่าแรก
+   cut = { mood, pos, ang, soft, motion } สองมูดในภาพเดียว  spots = จุดที่แก้ [เส้น, x, y, ขนาด, มุม, นุ่ม, สว่าง, คอนทราสต์, สด, อุ่น] พิกัดบนภาพที่หมุนแล้วก่อนครอป y ลง */
+const wantsPerson = r => { const p = r.pad || []; return (p[2] || 0) > 0 || !!p[3] && (p[0] !== p[4] || p[1] !== p[5]) || r.optic === 2; };
+const spotTurn = s => { const o = [...s]; o[1] = 1 - s[2]; o[2] = s[1]; o[4] = s[4] - 90 < -180 ? s[4] + 270 : s[4] - 90; return o; }, spotFlip = (s, rot) => { const o = [...s], w = a => a > 180 ? a - 360 : a < -180 ? a + 360 : a; if (rot % 2) { o[2] = 1 - s[2]; o[4] = w(-s[4]); } else { o[1] = 1 - s[1]; o[4] = w(180 - s[4]); } return o; };
+/* จุดจับกลางเส้นแบ่ง บนภาพกว้าง w สูง h (y ลง) และทางกลับตอนลาก */
+const cutReach = (c, w, h) => { const a = c.ang * Math.PI / 180, e = Math.abs(Math.cos(a)) * w / h + Math.abs(Math.sin(a)); return e + 2 * Math.max(c.soft * .5 * e, .0008); };
+const cutGrip = (c, w, h) => { const a = c.ang * Math.PI / 180, s = (c.pos - .5) * cutReach(c, w, h) * h; return [w / 2 + Math.cos(a) * s, h / 2 - Math.sin(a) * s]; };
+const cutDrag = (c, x, y, w, h) => { const a = c.ang * Math.PI / 180; return { ...c, pos: clamp(.5 + ((x - w / 2) * Math.cos(a) - (y - h / 2) * Math.sin(a)) / h / cutReach(c, w, h), .02, .98) }; };
 const moodOf = r => { const m = MOODS[r.mood] || MOODS.natural; return r.look ? { ...m, ...r.look } : m; };
 
 class Engine {
@@ -28,13 +36,13 @@ class Engine {
     this.maxTex = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192); gl.bindVertexArray(gl.createVertexArray());
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     this.pr = {}; for (const k of ['copy', 'dev', 'mood']) this.pr[k] = this.prog(S.gl[k]);
-    this.src = null; this.dev = null; this.out = null; this.small = null; this.lutTex = this.tex2(); this.dateTex = this.tex2(); this.black = this.tex2(); this.put(this.black, 1, 1, new Uint8Array([0, 0, 0, 0])); this.put(this.lutTex, 1, 1, new Uint8Array(4)); this.put(this.dateTex, 1, 1, new Uint8Array(4)); this.dateKey = ''; this.lutKey = '';
+    this.src = null; this.dev = null; this.out = null; this.small = null; this.lutTex = this.tex2(); this.dateTex = this.tex2(); this.black = this.tex2(); this.put(this.black, 1, 1, new Uint8Array([0, 0, 0, 0])); this.put(this.lutTex, 1, 1, new Uint8Array(4)); this.put(this.dateTex, 1, 1, new Uint8Array(4)); this.maskL = this.tex2(); this.maskS = this.tex2(); this.srcV = 0; this.isLive = false; this.liveOn = false; this.sees = null; this.mk = []; this.dateKey = ''; this.lutKey = '';
   }
   prog(frag) {
     const gl = this.gl, sh = (t, s) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw Error('shader: ' + gl.getShaderInfoLog(h)); return h; };
     const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, S.gl.vert)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw Error('link: ' + gl.getProgramInfoLog(p)); return { p, l: {} };
   }
-  P(n) { return this.pr[n] || (this.pr[n] = this.prog(S.gl[n])); }
+  P(n) { return this.pr[n] || (this.pr[n] = this.prog(n === 'devp' ? S.gl.dev.replace('\n', '\n#define PAD\n') : S.gl[n])); }
   use(n) { const q = this.P(n), gl = this.gl; gl.useProgram(q.p); this.q = q; this.u = 0; return this; }
   loc(n) { const q = this.q; return n in q.l ? q.l[n] : q.l[n] = this.gl.getUniformLocation(q.p, n); }
   f(n, ...a) { this.gl['uniform' + a.length + 'f'](this.loc(n), ...a); return this; }
@@ -55,27 +63,46 @@ class Engine {
   mip(f) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, f.t); gl.generateMipmap(gl.TEXTURE_2D); return f; }
   clear(f) { const gl = this.gl; this.bind(f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
   /* ภาพจากวิดีโอหรือรูป → src (มี mipmap เพราะ DEVELOP อ่านภาพย่อ) */
-  load(img, w, h) { const gl = this.gl; this.src = this.fbo(this.src, w, h, false, true); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.src.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); return this.mip(this.src); }
+  load(img, w, h) { const gl = this.gl; this.src = this.fbo(this.src, w, h, false, true); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.src.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); this.srcV++; return this.mip(this.src); }
   /* ภาพสดใหญ่กว่า max: ย่อก่อน พรีวิวจึงลื่นแม้ขอภาพจากกล้องเต็มความละเอียด */
-  live(img, w, h, max) { const k = Math.min(1, max / Math.max(w, h)); if (k > .99) return this.load(img, w, h); const gl = this.gl; this.up = this.fbo(this.up, w, h, false, false); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.up.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); this.src = this.fbo(this.src, Math.round(w * k), Math.round(h * k), false, true); this.blit(this.up, this.src); return this.mip(this.src); }
+  live(img, w, h, max) { const k = Math.min(1, max / Math.max(w, h)); if (k > .99) return this.load(img, w, h); const gl = this.gl; this.up = this.fbo(this.up, w, h, false, false); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.up.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); this.src = this.fbo(this.src, Math.round(w * k), Math.round(h * k), false, true); this.blit(this.up, this.src); this.srcV++; return this.mip(this.src); }
   blit(from, to, rect = [0, 0, 1, 1], view) { const gl = this.gl; gl.disable(gl.BLEND); this.bind(to); if (view) gl.viewport(...view); this.use('copy').tex('uTex', from.t).f('uFlip', 0).f('uRect', ...rect).draw(); }
   clone(f, mips) { const o = this.fbo(null, f.w, f.h, false, mips); this.blit(f, o); return mips ? this.mip(o) : o; }
   /* ภาพเทาเล็ก (แถวล่างก่อน) ใช้จัดแนว วัดความคม และจับแสงวาบ */
   gray(f, side) { const gl = this.gl, k = side / Math.max(f.w, f.h), w = Math.max(8, Math.round(f.w * k)), h = Math.max(8, Math.round(f.h * k)); this.gf = this.fbo(this.gf, w, h, false, false); this.blit(f, this.gf); const a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); const g = new Float32Array(w * h); for (let i = 0; i < g.length; i++) g[i] = (a[i * 4] * 54 + a[i * 4 + 1] * 183 + a[i * 4 + 2] * 19) / 65280; return { g, w, h }; }
   sharp(f) { const { g, w, h } = this.gray(f, 480); let s = 0; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; s += l * l; } return s; }
+  /* ---- ตัวหาคน: โหลดเมื่อใช้ครั้งแรก ภาพสดคำนวณใน Worker ภาพนิ่งคำนวณครั้งเดียวต่อภาพ ---- */
+  needPerson(r) { if (!wantsPerson(r) || this.person) return Promise.resolve(); return this.personP ||= fetch('person.bin').then(q => q.arrayBuffer()).then(b => { this.person = new Person(b); this.mk = []; }).catch(() => { this.personP = null; }); }
+  maskPx() { const gl = this.gl; this.mf = this.fbo(this.mf, 256, 256, false, false); this.blit(this.src, this.mf); const a = new Uint8Array(262144); gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; }
+  mask(r, off) {
+    if (off || !wantsPerson(r)) { if (!off) this.sees = null; return null; }
+    if (this.isLive) { const t = performance.now(); if (this.wk === undefined) try { this.wk = new Worker('person.js'); this.wk.onmessage = e => { this.wb = false; this.liveOn = !!e.data; if (e.data) this.put(this.maskL, 256, 256, e.data); if (e.data !== undefined) { this.sees = !!e.data; this.onsee?.(); } }; this.wk.onerror = () => { this.wk = null; }; } catch { this.wk = null; }
+      if (this.wk && (!this.wb || t - this.wt > 6000) && !(t - this.wt < 100)) { this.wb = true; this.wt = t; this.wk.postMessage({ px: this.maskPx(), turn: r.rot }); } return this.liveOn ? this.maskL : null; }
+    const k = [this.src.t, this.srcV, r.rot]; if (!k.every((x, i) => x === this.mk[i])) { if (!this.person) { this.needPerson(r).then(() => this.onsee?.(true)); return null; } const m = Person.mask(this.person, this.maskPx(), r.rot); this.mk = k; this.stillOn = !!m; if (m) this.put(this.maskS, 256, 256, m); } this.sees = this.stillOn; return this.stillOn ? this.maskS : null;
+  }
   size(r, src = this.src) {
     /* มูดเป็นแค่โทน สัดส่วนมาจาก r.aspect เท่านั้น (0 หรือ -1 = ไม่ตัด) ผลเป็นพิกัด GL แกน y ขึ้น */
     const turn = r.rot % 2, W = turn ? src.h : src.w, H = turn ? src.w : src.h, z = 1 / Math.max(1, r.zoom || 1), c = r.crop || [0, 0, 1, 1], cw = c[2] - c[0], ch = c[3] - c[1], k = aspectCrop(cw * W, ch * H, r.aspect);
     const sx = v => c[0] + cw * (.5 + (v - .5) * z), sy = v => c[1] + ch * (.5 + (v - .5) * z), x0 = sx(k[0]), x1 = sx(k[2]), y0 = sy(k[1]), y1 = sy(k[3]); return { rect: [x0, y0, x1, y1], crop: [x0, 1 - y1, x1, 1 - y0], w: Math.max(8, Math.round((x1 - x0) * W)), h: Math.max(8, Math.round((y1 - y0) * H)) };
   }
-  develop(r, max, half, keep) {
-    const s = this.src, z = this.size(r), k = Math.min(1, max / Math.max(z.w, z.h)), w = Math.max(8, Math.round(z.w * k)), h = Math.max(8, Math.round(z.h * k)), turn = r.rot % 2, d = this.fbo(keep, w, h, half && this.half, true);
-    this.gl.disable(this.gl.BLEND); this.bind(d); this.use('dev').tex('uTex', s.t).f('uSize', w, h).f('uCrop', ...z.crop).i('uRot', r.rot).f('uAng', (r.str || 0) * Math.PI / 180).f('uFlipX', r.flip ? 1 : 0).f('uKey', r.keyV || 0, r.keyH || 0).arr('uA', new Float32Array(r.adj)).i('uOptic', r.optic).f('uO', r.amt, r.ox ?? .5, r.oy ?? .5, r.osize ?? .3).f('uAR', turn ? s.h / s.w : s.w / s.h).draw(); return this.mip(d);
+  develop(r, max, half, keep, noMask) {
+    const pm = this.mask(r, noMask), pad = [0, 1, 2, 3, 4, 5].map(i => r.pad?.[i] || 0), sp = (r.spots || []).slice(0, 4), s = this.src, z = this.size(r), k = Math.min(1, max / Math.max(z.w, z.h)), w = Math.max(8, Math.round(z.w * k)), h = Math.max(8, Math.round(z.h * k)), turn = r.rot % 2, d = this.fbo(keep, w, h, half && this.half, true);
+    this.gl.disable(this.gl.BLEND); this.bind(d); this.use(wantsPerson(r) || sp.length || pad.some(x => x) ? 'devp' : 'dev').tex('uTex', s.t).f('uSize', w, h).f('uCrop', ...z.crop).i('uRot', r.rot).f('uAng', (r.str || 0) * Math.PI / 180).f('uFlipX', r.flip ? 1 : 0).f('uKey', r.keyV || 0, r.keyH || 0).arr('uA', new Float32Array(r.adj)).i('uOptic', r.optic).f('uO', r.amt, r.ox ?? .5, r.oy ?? .5, r.osize ?? .3).tex('uMask', pm || this.black).f('uHasMask', pm ? 1 : 0).f('uPad', pad[0], pad[1], pad[2]).f('uBack', pad[4], pad[5], pad[3]).i('uSpN', sp.length).arr('uSp', Float32Array.from({ length: 40 }, (_, i) => sp[i / 10 | 0]?.[i % 10] || 0)).f('uAR', turn ? s.h / s.w : s.w / s.h).draw(); return this.mip(d);
   }
   outSize(d, fr, max) { const s = Math.min(d.w, d.h), i = frameInset(fr, d.w, d.h), w = d.w + s * (i[0] + i[2]), h = d.h + s * (i[1] + i[3]), k = Math.min(1, max / Math.max(w, h)); return { w: Math.max(8, Math.round(w * k / 2) * 2), h: Math.max(8, Math.round(h * k / 2) * 2), ins: [s * i[0] / w, s * i[1] / h, s * i[2] / w, s * i[3] / h] }; }
   /* target: null = จอ, หรือ fbo */
   mood(d, r, time, target, max) {
-    const m = moodOf(r), p = lookAt(m, r.strength, r.frame); if (r.fil) { p[PI.MR] = r.fil[0]; p[PI.MG] = r.fil[1]; p[PI.MB] = r.fil[2]; p[PI.MONO] = 1; } const o = this.outSize(d, Math.round(p[PI.FRAME]), max); if (!r.date) p[PI.DATE] = 0; if (r.date && p[PI.DATE] < .5) p[PI.DATE] = 1;
+    const c = r.cut; if (!c?.mood || c.motion && !this.layer) return this.ins = this.one(d, r, time, target, max), this.ins;
+    /* มูดที่สองใช้กรอบและวันที่ของมูดแรก รอยต่อจึงไม่เหลื่อม */
+    const like = lookAt(moodOf(r), r.strength, r.frame), o = this.outSize(d, Math.round(like[PI.FRAME]), max), L = c.motion ? this.layD = this.withSrc(this.layer, () => this.develop({ ...r, adj: S.adj.map(() => 0), optic: 0, pad: [0, 0, 0], cut: null, spots: [] }, Math.min(max, 2048), false, this.layD, true)) : null;
+    this.mA = this.fbo(this.mA, o.w, o.h, false, false); this.mB = this.fbo(this.mB, o.w, o.h, false, false); this.one(d, r, time, this.mA, max); this.one(d, { ...r, mood: c.mood, look: null }, time, this.mB, max, like);
+    if (target === null && (this.cv.width !== o.w || this.cv.height !== o.h)) { this.cv.width = o.w; this.cv.height = o.h; }
+    this.bind(target); this.use('cut').tex('uA', this.mA.t).tex('uB', this.mB.t).tex('uMask', L ? L.t : this.black).f('uInset', ...o.ins).f('uCut', c.pos, c.ang * Math.PI / 180, c.soft, c.motion ? 1 : 0).f('uSize', d.w, d.h).draw(); return this.ins = o;
+  }
+  /* ตรงไหนมีสิ่งเคลื่อนไหวตอนถ่าย ของรูปที่เปิดอยู่ */
+  setLayer(c) { this.free(this.layer); this.layer = null; if (c) this.layer = this.withSrc(null, () => this.load(c, c.width, c.height)); }
+  one(d, r, time, target, max, like) {
+    const m = moodOf(r), p = lookAt(m, r.strength, r.frame); if (like) for (const k of ['FRAME', 'FRR', 'FRG', 'FRB', 'DATE']) p[PI[k]] = like[PI[k]]; if (r.fil) { p[PI.MR] = r.fil[0]; p[PI.MG] = r.fil[1]; p[PI.MB] = r.fil[2]; p[PI.MONO] = 1; } const o = this.outSize(d, Math.round(p[PI.FRAME]), max); if (!r.date) p[PI.DATE] = 0; if (r.date && p[PI.DATE] < .5) p[PI.DATE] = 1;
     if (m.c) this.lut(m, r.strength); if (p[PI.DATE] > .5) this.date(r.date, p[PI.DATE] > 1.5);
     if (target === null) { if (this.cv.width !== o.w || this.cv.height !== o.h) { this.cv.width = o.w; this.cv.height = o.h; } }
     this.gl.disable(this.gl.BLEND); this.bind(target); this.use('mood').tex('uTex', d.t).tex('uLut', this.lutTex).tex('uDate', this.dateTex).arr('uP', p).f('uSize', d.w, d.h).f('uInset', ...o.ins).f('uSeed', r.seed).f('uTime', time).f('uUseLut', m.c ? 1 : 0).f('uUseHsl', m.h ? 1 : 0).arr('uHsl', new Float32Array((m.h || Array(24).fill(0)).map(x => x * r.strength))).draw(); return o;
@@ -89,49 +116,62 @@ class Engine {
   }
   show(r, time, max) { this.dev = this.develop(r, max, false, this.dev); return this.mood(this.dev, r, time, null, 4096); }
   /* รูปย่อของมูด: ใช้ dev ภาพเล็กร่วมกันทุกมูด */
-  thumbBase(r) { this.small = this.develop({ ...r, aspect: .75 }, 200, false, this.small); }
+  thumbBase(r) { this.small = this.develop({ ...r, aspect: .75, pad: [r.pad?.[0] || 0, r.pad?.[1] || 0, 0], cut: null, spots: [] }, 200, false, this.small, true); }
   thumb(r, id, ctx) {
-    const gl = this.gl, o = this.outSize(this.small, Math.round(r.frame ? MOODS[id].v[PI.FRAME] : 0), 200); this.tf = this.fbo(this.tf, o.w, o.h, false, false); this.mood(this.small, { ...r, mood: id, look: null, fil: null, strength: 1, date: '' }, 0, this.tf, 200);
+    const gl = this.gl, o = this.outSize(this.small, Math.round(r.frame ? MOODS[id].v[PI.FRAME] : 0), 200); this.tf = this.fbo(this.tf, o.w, o.h, false, false); this.mood(this.small, { ...r, mood: id, look: null, fil: null, strength: 1, date: '', cut: null }, 0, this.tf, 200);
     const a = new Uint8ClampedArray(o.w * o.h * 4); gl.readPixels(0, 0, o.w, o.h, gl.RGBA, gl.UNSIGNED_BYTE, a); const im = new ImageData(o.w, o.h), row = o.w * 4; for (let y = 0; y < o.h; y++) im.data.set(a.subarray(y * row, y * row + row), (o.h - 1 - y) * row); ctx.canvas.width = o.w; ctx.canvas.height = o.h; ctx.putImageData(im, 0, 0);
   }
   /* วาดเต็มความละเอียดลงจอแล้วคัดลอกออกในจังหวะเดียว จอจึงไม่กะพริบ */
-  export(r, max) { const W = this.cv.width, H = this.cv.height; const d = this.develop(r, max, true, null); const o = this.mood(d, r, 0, null, Math.min(4096, max)); const c = document.createElement('canvas'); c.width = o.w; c.height = o.h; c.getContext('2d').drawImage(this.cv, 0, 0); this.free(d); this.cv.width = W; this.cv.height = H; return c; }
+  export(r, max) { const W = this.cv.width, H = this.cv.height, lv = this.isLive; this.isLive = false; const d = this.develop(r, max, true, null); this.isLive = lv; const o = this.mood(d, r, 0, null, Math.min(4096, max)); const c = document.createElement('canvas'); c.width = o.w; c.height = o.h; c.getContext('2d').drawImage(this.cv, 0, 0); this.free(d); this.cv.width = W; this.cv.height = H; return c; }
   /* ภาพใน src → canvas 2D (ใช้เก็บต้นฉบับ) */
   dump(f = this.src) { const W = this.cv.width, H = this.cv.height; this.cv.width = f.w; this.cv.height = f.h; this.gl.disable(this.gl.BLEND); this.bind(null); this.use('copy').tex('uTex', f.t).f('uFlip', 0).f('uRect', 0, 0, 1, 1).draw(); const c = document.createElement('canvas'); c.width = f.w; c.height = f.h; c.getContext('2d').drawImage(this.cv, 0, 0); this.cv.width = W; this.cv.height = H; return c; }
 
-  /* ---- รวมเฟรม: วิธีเดียวกับแอป (LIGHTEN DARKEN MEAN MEDIAN RGB ANAGLYPH DIFF) ---- */
+  /* ---- รวมเฟรม: วิธีเดียวกับแอป (LIGHTEN DARKEN MEAN MEDIAN RGB ANAGLYPH DIFF PRO) ---- */
   stackBegin(op, o = {}) {
-    if (op === 'MEAN' && !this.half) throw Error('half'); const { w, h } = this.src, gl = this.gl, st = this.st = { op, gain: o.gain || 1, hand: !!o.hand, n: 0, N: 0, b: 0, w, h, lev: [] };
-    st.batch = this.fbo(null, w, h, op === 'MEAN', false); if (op === 'MEAN') { st.main = this.fbo(null, w, h, true, false); this.clear(st.main); } this.clear(st.batch); if (op === 'DARKEN') { gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); } st.res = this.fbo(null, w, h, false, true);
+    if ((op === 'MEAN' || op === 'PRO') && !this.half) throw Error('half'); const { w, h } = this.src, gl = this.gl, st = this.st = { op, gain: o.gain || 1, hand: !!o.hand, trim: !!o.trim, moves: [], n: 0, N: 0, b: 0, w, h, lev: [] };
+    st.batch = this.fbo(null, w, h, op === 'MEAN' || op === 'PRO', false); if (op === 'MEAN') { st.main = this.fbo(null, w, h, true, false); this.clear(st.main); } this.clear(st.batch); if (op === 'DARKEN') { gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); } st.res = this.fbo(null, w, h, false, true);
   }
-  pass(mode, tx = 0, ty = 0, bg = this.black) { const st = this.st; this.use('stack').tex('uTex', this.src.t).tex('uBg', bg).tex('uDark', this.black).f('uSize', st.w, st.h).f('uX', 1, 0, tx, ty).f('uEv', 1).f('uW', 1).f('uUseDark', 0).i('uMode', mode).draw(); }
+  pass(mode, tx = 0, ty = 0, bg = this.black, W = 1) { const st = this.st, H = st.H; this.use('stack').tex('uTex', this.src.t).tex('uBg', bg).tex('uDark', this.black).f('uSize', st.w, st.h).f('uX', 1, 0, tx, ty).f('uEv', 1).f('uW', W).f('uUseDark', 0).f('uPersp', H ? 1 : 0); if (H) this.f('uH0', H[0], H[1], H[2]).f('uH1', H[3], H[4], H[5]).f('uH2', H[6], H[7], H[8]); this.i('uMode', mode).draw(); }
   stackAdd() {
     const gl = this.gl, st = this.st; if (this.src.w !== st.w || this.src.h !== st.h) return false; let tx = 0, ty = 0;
-    if (st.hand) { const g = this.gray(this.src, 192); if (!st.ref) st.ref = g; else { const d = shift(st.ref, g, 14); if (!d) return true; tx = d.x * st.w / g.w; ty = d.y * st.h / g.h; } }
+    if (st.hand) { // หาจุดเด่นที่ตรงกันกับเฟรมแรก แล้วดัดเฟรมนี้ให้ทับพอดี หาไม่ได้ใช้การเลื่อนทั้งภาพแทน
+      const q = this.gray(this.src, 640), g = { l: Uint8Array.from(q.g, x => x * 255), w: q.w, h: q.h }, sh = () => { let s = 0; const { l, w, h } = g; for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x++) { const i = y * w + x; s += (4 * l[i] - l[i - 1] - l[i + 1] - l[i - w] - l[i + w]) ** 2; } return s; }, s = st.op === 'PRO' && st.n < 2 ? sh() : 0; st.H = null;
+      if (st.ref && st.op === 'PRO' && st.n === 1 && !st.moved && s > st.sharp * 1.25) { st.ref = null; st.moved = true; st.n = 0; st.moves = []; this.free(st.bg); st.bg = null; this.clear(st.batch); }
+      if (!st.ref) { st.ref = g; st.sharp = s; }
+      else { const f = m => { const k = Match.quarter(m); return k.f ||= { g: Float32Array.from(k.l, x => x / 255), w: k.w, h: k.h }; }, d = shift(f(st.ref), f(g), 14), m = Match.find(st.ref, g, d ? d.x * 4 : 0, d ? d.y * 4 : 0), zx = st.w / g.w, zy = st.h / g.h; st.pts = m?.pts || 0; if (!m && !d) return true; st.H = m ? Match.toFull(m.h, zx, zy) : [1, 0, d.x * 4 * zx, 0, 1, d.y * 4 * zy, 0, 0, 1]; st.moves.push(st.H); }
+    }
     gl.disable(gl.BLEND); this.bind(st.batch); gl.blendEquation(gl.FUNC_ADD);
     if (st.op === 'LIGHTEN' || st.op === 'DARKEN') { gl.enable(gl.BLEND); gl.blendEquation(st.op === 'LIGHTEN' ? gl.MAX : gl.MIN); gl.blendFunc(gl.ONE, gl.ONE); this.pass(1, tx, ty); }
-    else if (st.op === 'MEAN') { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); this.pass(0, tx, ty); if (++st.b === 16) { this.bind(st.main); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); this.use('stack').tex('uTex', st.batch.t).tex('uBg', this.black).tex('uDark', this.black).f('uSize', st.w, st.h).f('uX', 1, 0, 0, 0).f('uW', st.N).i('uMode', 7).draw(); st.N += 16; st.b = 0; gl.disable(gl.BLEND); this.clear(st.batch); } }
+    else if (st.op === 'MEAN') { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); this.pass(0, tx, ty); if (++st.b === 16) { this.bind(st.main); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); this.use('stack').tex('uTex', st.batch.t).tex('uBg', this.black).tex('uDark', this.black).f('uSize', st.w, st.h).f('uX', 1, 0, 0, 0).f('uPersp', 0).f('uW', st.N).i('uMode', 7).draw(); st.N += 16; st.b = 0; gl.disable(gl.BLEND); this.clear(st.batch); } }
+    else if (st.op === 'PRO') { if (!st.n) { st.bg = this.clone(this.src, true); this.bind(st.batch); } gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); this.pass(8, 0, 0, st.bg.t, st.n ? 0 : 1); }
+    else if (st.op === 'GHOST') { // ดึงทั้งภาพกลับหาฉากแรกทีละนิดก่อนวางเฟรมใหม่ เงาเก่าจึงจางลงตามอายุ
+      if (!st.n) { st.bg = this.clone(this.src, true); this.bind(st.batch); this.pass(9, 0, 0, st.bg.t, 0); } else { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, .22); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); this.withSrc(st.bg, () => this.pass(9, 0, 0, st.bg.t, 0)); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.pass(9, 0, 0, st.bg.t, .85); } }
     else if (st.op === 'MEDIAN') this.median(0, this.clone(this.src));
     else if (st.op === 'RGB' || st.op === 'ANAGLYPH') { const n = st.n; if (st.op === 'RGB') gl.colorMask(n === 0, n === 1, n === 2, true); else gl.colorMask(n === 0, n === 1, n === 1, true); this.pass(1); gl.colorMask(true, true, true, true); }
     else { if (!st.n) { st.bg = this.clone(this.src, true); this.blit(this.src, st.batch); } else { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); this.pass(5, 0, 0, st.bg.t); } }
-    st.n++; gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND); return true;
+    st.H = null; st.n++; gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND); return true;
   }
   median(l, f) { const L = this.st.lev; (L[l] ||= []).push(f); if (L[l].length < 3) return; const [a, b, c] = L[l]; L[l] = []; const o = this.fbo(null, f.w, f.h, false, false); this.gl.disable(this.gl.BLEND); this.bind(o); this.use('median').tex('uA', a.t).tex('uB', b.t).tex('uTex', c.t).draw(); [a, b, c].forEach(x => this.free(x)); this.median(l + 1, o); }
   /* ผลรวมตอนนี้ → res */
-  stackView() {
-    const st = this.st, a = st.op === 'MEAN'; let from = st.batch; if (st.op === 'MEDIAN') from = [...st.lev].reverse().find(l => l && l.length)?.[0] || this.src; this.gl.disable(this.gl.BLEND); this.bind(st.res);
-    this.use('resolve').tex('uTex', a ? st.main.t : from.t).tex('uB', a && st.b ? st.batch.t : this.black).tex('uG', this.black).tex('uGB', this.black).i('uMode', a ? 0 : 1).f('uN', a ? st.N : 0).f('uHor', 0).f('uGainL', st.gain).f('uRect', 0, 0, 1, 1).draw(); return this.mip(st.res);
+  stackView(end) {
+    const st = this.st, a = st.op === 'MEAN'; let from = st.batch, rc = [0, 0, 1, 1]; this.srcV++;
+    if (end && st.trim && st.moves.length) { rc = Match.overlap(st.moves, st.w, st.h); this.free(st.res); st.res = this.fbo(null, Math.round((rc[2] - rc[0]) * st.w), Math.round((rc[3] - rc[1]) * st.h), false, true); } if (st.op === 'MEDIAN') from = [...st.lev].reverse().find(l => l && l.length)?.[0] || this.src; this.gl.disable(this.gl.BLEND); this.bind(st.res);
+    this.use('resolve').tex('uTex', a ? st.main.t : from.t).tex('uB', a && st.b ? st.batch.t : this.black).tex('uG', this.black).tex('uGB', this.black).i('uMode', a ? 0 : st.op === 'PRO' ? 8 : 1).f('uN', a ? st.N : st.n).f('uHor', 0).f('uGainL', st.gain).f('uRect', ...rc).draw(); return this.mip(st.res);
   }
+  /* ตรงไหนมีสิ่งเคลื่อนไหว (ขาว = มาก) */
+  ghosts() { const st = this.st, k = Math.min(1, 1024 / Math.max(st.w, st.h)), f = this.fbo(null, Math.round(st.w * k), Math.round(st.h * k), false, false); this.gl.disable(this.gl.BLEND); this.bind(f); this.use('resolve').tex('uTex', st.batch.t).i('uMode', 9).f('uRect', 0, 0, 1, 1).draw(); const c = this.dump(f); this.free(f); return c; }
   /* ภาพก่อนหน้าซ้อนจางบนภาพสด ช่วยเล็ง */
   guide(f, a) { const gl = this.gl; gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendColor(0, 0, 0, a); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); this.bind(this.src); this.use('copy').tex('uTex', f.t).f('uFlip', 0).f('uRect', 0, 0, 1, 1).draw(); gl.disable(gl.BLEND); this.mip(this.src); }
   withSrc(f, fn) { const s = this.src; this.src = f; try { return fn(); } finally { this.src = s; } }
   stackEnd() { const st = this.st; if (!st) return; [st.batch, st.main, st.res, st.bg, ...st.lev.flat()].forEach(f => this.free(f)); this.st = null; }
   /* สลิตสแกน: เก็บทีละแถบตามเวลา p0→p1 (0..1) */
   slit(p0, p1, centre) { const st = this.st, gl = this.gl, x0 = Math.floor(p0 * st.w), x1 = Math.min(st.w, Math.ceil(p1 * st.w)); if (x1 <= x0) return; const d = (x1 - x0) / st.w; this.blit(this.src, st.batch, centre ? [.5 - d / 2, 0, .5 + d / 2, 1] : [x0 / st.w, 0, x1 / st.w, 1], [x0, 0, x1 - x0, st.h]); st.n++; }
-  /* พาโนรามา: วัดว่าภาพเลื่อนไปเท่าไร แล้วต่อครึ่งขวาของเฟรมใหม่ */
-  panoBegin() { const k = Math.min(1, 1280 / this.src.h), h = Math.round(this.src.h * k), w = Math.round(this.src.w * k), W = Math.min(this.maxTex, w * 6); this.pn = { w, h, W, X: 0, Y: 0, lx: 0, up: 0, dn: 0, f: this.fbo(null, W, h, false, false) }; this.clear(this.pn.f); this.blit(this.src, this.pn.f, undefined, [0, 0, w, h]); this.pn.g = this.gray(this.src, 192); }
-  panoAdd() { const p = this.pn, g = this.gray(this.src, 192), d = shift(p.g, g, 26); if (!d) return 'fast'; p.g = g; p.X = Math.max(0, p.X - d.x * p.w / g.w); p.Y -= d.y * p.h / g.h; if (Math.abs(p.Y) > p.h * .25) p.Y = Math.sign(p.Y) * p.h * .25; const x = Math.round(p.X), y = Math.round(p.Y); if (x + p.w > p.W) return 'full'; if (x - p.lx < 3) return ''; p.lx = x; p.up = Math.max(p.up, y); p.dn = Math.min(p.dn, y); const c = Math.floor(p.w / 2); this.blit(this.src, p.f, [c / p.w, 0, 1, 1], [x + c, y, p.w - c, p.h]); return ''; }
-  panoView() { const p = this.pn, W = p.lx + p.w, y0 = Math.max(0, p.up), y1 = p.h + Math.min(0, p.dn), H = Math.max(16, y1 - y0); const o = this.fbo(null, W, H, false, true); this.blit(p.f, o, [0, y0 / p.h, W / p.W, y1 / p.h]); return this.mip(o); }
+  /* พาโนรามา: หมุนไปทางไหนก่อน ถือเป็นทิศนั้น ต่อครึ่งด้านนั้นของเฟรมใหม่ X = ระยะจากเฟรมแรก */
+  panoBegin() { const k = Math.min(1, 1280 / this.src.h), h = Math.round(this.src.h * k), w = Math.round(this.src.w * k), W = Math.min(this.maxTex, w * 6); this.pn = { t: new Turn, deg: 0, w, h, W, X: 0, Y: 0, dir: 0, base: 0, lx: 0, up: 0, dn: 0, f: this.fbo(null, W, h, false, false) }; this.clear(this.pn.f); this.blit(this.src, this.pn.f, undefined, [0, 0, w, h]); this.pn.g = this.gray(this.src, 192); }
+  /* rot = มุมที่หมุนตั้งแต่ครั้งก่อนจากไจโร ไม่มีก็ใช้ภาพอย่างเดียว */
+  panoAdd(rot) { const p = this.pn, g = this.gray(this.src, 192), d = p.t.step(shift(p.g, g, 26), rot, g.w); p.g = g; if (!d) return 'fast'; p.X -= d.x * p.w / g.w; p.Y -= d.y * p.h / g.h; if (p.t.k) p.deg = Math.abs(p.X * g.w / p.w / p.t.k) * 180 / Math.PI; if (Math.abs(p.Y) > p.h * .25) p.Y = Math.sign(p.Y) * p.h * .25; if (!p.dir) { if (Math.abs(p.X) < 6) return ''; p.dir = Math.sign(p.X); if (p.dir < 0) { const c = this.fbo(null, p.w, p.h, false, false); this.blit(p.f, c, [0, 0, p.w / p.W, 1]); this.clear(p.f); p.base = p.W - p.w; this.blit(c, p.f, undefined, [p.base, 0, p.w, p.h]); this.free(c); } }
+    const x = Math.round(p.X * p.dir), y = Math.round(p.Y); if (x + p.w > p.W) return 'full'; if (x - p.lx < 3) return ''; p.lx = x; p.up = Math.max(p.up, y); p.dn = Math.min(p.dn, y); const c = Math.floor(p.w / 2); if (p.dir > 0) this.blit(this.src, p.f, [c / p.w, 0, 1, 1], [x + c, y, p.w - c, p.h]); else this.blit(this.src, p.f, [0, 0, c / p.w, 1], [p.base - x, y, c, p.h]); return ''; }
+  panoView() { const p = this.pn, W = p.lx + p.w, y0 = Math.max(0, p.up), y1 = p.h + Math.min(0, p.dn), H = Math.max(16, y1 - y0); const o = this.fbo(null, W, H, false, true); const L = p.dir < 0 ? p.base - p.lx : 0; this.blit(p.f, o, [L / p.W, y0 / p.h, (L + W) / p.W, y1 / p.h]); return this.mip(o); }
   panoEnd() { this.free(this.pn?.f); this.pn = null; }
 }
 /* หาว่าภาพ b เลื่อนจาก a เท่าไร: b(x+d) = a(x) หยาบก่อนแล้วละเอียดถึงเศษพิกเซล คืน null ถ้าไม่มั่นใจ */
