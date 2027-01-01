@@ -9,7 +9,7 @@ X.coach = S.coachIc;
 const ic = (n, z = 24) => `<svg class="sv" style="width:${z}px;height:${z}px" viewBox="0 0 24 24" aria-hidden="true"><path d="${X[n] || S.ic['i_' + n] || S.ic[n]}"/></svg>`;
 const btn = (a, n, t, on, cls = 'g') => `<button class="ic ${cls} ${on ? 'on' : ''}" data-a="${a}" aria-label="${esc(t)}" title="${esc(t)}">${ic(n)}</button>`;
 
-const VER = '0.4.5-beta', SM = 1920, TECH = {}; S.techs.forEach(t => TECH[t.id] = t);
+const VER = '0.4.6-beta', SM = 1920, TECH = {}; S.techs.forEach(t => TECH[t.id] = t);
 const set = Object.assign({ full: true, hide: true, date: false, big: true, grid: false, timer: 0, sug: true, amb: false, auto: false, note: 2, coach: false, coachAim: true, coachPose: true, coachCue: true, coachBuzz: true, coachPick: '' }, LS.get('set', {})); if (set.note === true) set.note = 2; set.note = +set.note || 0;
 const st = { view: 'intro', tech: 'photo', menu: true, sheet: '', tab: '', busy: false, front: false, torch: false, kind: 'top', open: false, sel: 'ev', side: 0, spot: 0, film: LS.get('film', null), filmN: 0, roll: [], map: LS.get('map', false), hud: '', err: '', caps: {}, list: [], bin: [], hints: [], find: '', cmp: false, num: {}, mop: 'LIGHTEN', tp: {}, lock: 0, mk: 0, ch: 0, band: 0 };
 const mine = LS.get('mine', []), favs = LS.get('favs', []); mine.forEach(m => MOODS[m.id] = m);
@@ -353,7 +353,7 @@ const fmtS = (k, x) => k === 'n:r' ? Math.round(x) + '°' : k === 'n:x' || k ===
 /* ค่าตั้งต้นของแต่ละเส้น ใช้ดึงเข้าค่ากลางและปุ่มคืนค่า */
 const defS = k => k.startsWith('n:') ? +(k === 'n:s') : k.startsWith('k:') ? 1 : k.startsWith('b:') ? BRUSH[k.slice(2)] : k.startsWith('s:') ? [0, .5, .5, .25, 90, .6, 0, 0, 0, 0][+k.slice(2)] : k.startsWith('x:') ? { pos: .5, ang: 0, soft: 0 }[k.slice(2)] : k === 'strength' || k.startsWith('mix') ? 1 : k === 'amt' || k === 'ox' || k === 'oy' ? .5 : k === 'osize' ? .3 : k.startsWith('m:') ? (MOODS[cur().mood].v[PI[k.slice(2)]]) : 0;
 function putS(k, x) {
-  if (k.startsWith('k:')) { k = k.slice(2); return Card.put({ [k]: x }); } if (k.startsWith('n:')) return Card.move(st.csel || 0, { [k.slice(2)]: x });
+  if (k.startsWith('k:')) { k = k.slice(2); return Card.scale(k, x); } if (k.startsWith('n:')) { Card.step(k); return Card.move(Math.max(0, Card.sel), { [k.slice(2)]: x }); }
   const q = cur(); if (k.startsWith('c:')) { const c = controls().find(c => c.id === k.slice(2)); if (c && !c.lock) { const i = Math.round(x); if (i !== c.i) { c.set(i); edited(); } } return; }
   if (k.startsWith('mix')) { q.mix = mixCopy(q.mix); q.mix.amt[+k[3]] = x; if (!mixOn(q.mix)) q.mix = null; return edited(); }
   if (k.startsWith('pad')) { q.pad = [...q.pad]; q.pad[+k[3]] = x; padTouched(); }
