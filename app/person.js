@@ -37,5 +37,30 @@ Person.mask = (p, px, turn) => {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const [sx, sy] = turn === 1 ? [y, n - 1 - x] : turn === 2 ? [n - 1 - x, n - 1 - y] : turn === 3 ? [n - 1 - y, x] : [x, y], i = y * n + x, s = (n - 1 - sy) * n + sx; at[i] = s; for (let c = 0; c < 3; c++) f[i * 3 + c] = px[s * 4 + c] / 255; }
   const r = p.run(f), o = new Uint8Array(n * n * 4); let on = 0; for (let i = 0; i < r.length; i++) { if (r[i] > .5) on++; o.fill(r[i] * 255, at[i] * 4, at[i] * 4 + 4); } return on < n * n / 70 ? null : o;
 };
+/* ตัดสิ่งที่ผู้ใช้แตะออกจากฉาก (คู่กับ Subject.kt แก้ที่หนึ่งต้องแก้อีกที่)
+   px = RGBA 256×256 แถวล่างก่อน, man = หน้ากากคนหรือ null, tap = [x, y, ขนาด, กว้าง/สูง] พิกัดแถวล่างก่อน
+   แตะโดนคน = คนคนนั้น (ไม่รวมคนอื่นที่ไม่ติดกัน) แตะอย่างอื่น = ไล่จากจุดที่แตะไปจนเจอขอบสี คนที่ไม่ได้แตะเป็นฉากหลัง */
+const Subject = { mask(px, man, tap) {
+  const n = 256, N = 128, o = new Uint8Array(n * n * 4), tx = Math.min(.999, Math.max(0, tap[0])), ty = Math.min(.999, Math.max(0, tap[1]));
+  if (man) { let s = 0, c = 0, at = -1, hi = 0; const X = tx * n | 0, Y = ty * n | 0; for (let y = Math.max(0, Y - 4); y <= Math.min(n - 1, Y + 4); y++) for (let x = Math.max(0, X - 4); x <= Math.min(n - 1, X + 4); x++) { const v = man[(y * n + x) * 4]; s += v; c++; if (v > hi) { hi = v; at = y * n + x; } }
+    if (s / c > 110) { const q = [at], seen = new Uint8Array(n * n); let area = 0, sure = 0; seen[at] = 1; while (q.length) { const i = q.pop(), x = i % n; area++; if (man[i * 4] > 225) sure++; o.fill(man[i * 4], i * 4, i * 4 + 4); if (x > 0 && !seen[i - 1] && man[i * 4 - 4] > 70) seen[i - 1] = 1, q.push(i - 1); if (x < n - 1 && !seen[i + 1] && man[i * 4 + 4] > 70) seen[i + 1] = 1, q.push(i + 1); if (i >= n && !seen[i - n] && man[(i - n) * 4] > 70) seen[i - n] = 1, q.push(i - n); if (i < n * n - n && !seen[i + n] && man[(i + n) * 4] > 70) seen[i + n] = 1, q.push(i + n); }
+      /* ก้อนใหญ่เกินครึ่งภาพแต่ไม่มั่นใจ = ตัวหาคนเดาผิด เช่นทะเลหรือหิน */ if (area > n * n / 2 && sure < area * .8) { man = null; o.fill(0); } else return o; } }
+  const M = N * N, c = new Float32Array(M * 3), D = new Float32Array(M), ax = Math.min(1, tap[3]), ay = Math.min(1, 1 / tap[3]), r0 = Math.max(.02, tap[2] * .11), R = tap[2] * 1.7;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; for (let k = 0; k < 3; k++) { const a = (y * 2 * n + x * 2) * 4 + k; c[i * 3 + k] = Math.sqrt((px[a] + px[a + 4] + px[a + n * 4] + px[a + n * 4 + 4]) / 1020); } D[i] = Math.hypot(((x + .5) / N - tx) * ax, ((y + .5) / N - ty) * ay); }
+  const d2 = (i, j) => { const a = c[i * 3] - c[j * 3], b = c[i * 3 + 1] - c[j * 3 + 1], e = c[i * 3 + 2] - c[j * 3 + 2]; return a * a + b * b + e * e; }, fg = [], bg = [], seed = new Int8Array(M);
+  for (let i = 0; i < M; i++) { const x = i % N, y = i / N | 0; if (D[i] < r0) { seed[i] = 1; fg.push(i); } else if (D[i] > R || man && man[(y * 2 * n + x * 2) * 4] > 150) { seed[i] = -1; bg.push(i); } }
+  const some = (l, k) => l.length <= k ? l : Array.from({ length: k }, (_, i) => l[Math.floor(i * l.length / k)]), F = some(fg, 24), B = some(bg, 64);
+  /* สีคล้ายจุดที่แตะหรือคล้ายฉากรอบนอกมากกว่ากัน */
+  const pr = new Float32Array(M).fill(.5); if (B.length) for (let i = 0; i < M; i++) if (!seed[i]) { let f = 9, b = 9; for (const j of F) f = Math.min(f, d2(i, j)); for (const j of B) b = Math.min(b, d2(i, j)); pr[i] = (b + .002) / (f + b + .004); }
+  let m = 0; for (let i = 0; i < M - N; i++) m += d2(i, i + N) + (i % N < N - 1 ? d2(i, i + 1) : 0); const k = 1 / Math.max(2 * m / (2 * M), 1e-4), wx = new Float32Array(M), wy = new Float32Array(M); for (let i = 0; i < M; i++) { if (i % N < N - 1) wx[i] = Math.exp(-d2(i, i + 1) * k * 3) + .003; if (i < M - N) wy[i] = Math.exp(-d2(i, i + N) * k * 3) + .003; }
+  const v = new Float32Array(M), g = .02; for (let i = 0; i < M; i++) v[i] = seed[i] > 0 ? 1 : seed[i] < 0 ? 0 : pr[i] * Math.max(0, 1 - D[i] / R);
+  for (let t = 0; t < 160; t++) for (let i = 0; i < M; i++) if (!seed[i]) { const x = i % N; let s = g * pr[i], w = g; if (x > 0) { s += wx[i - 1] * v[i - 1]; w += wx[i - 1]; } if (x < N - 1) { s += wx[i] * v[i + 1]; w += wx[i]; } if (i >= N) { s += wy[i - N] * v[i - N]; w += wy[i - N]; } if (i < M - N) { s += wy[i] * v[i + N]; w += wy[i]; } v[i] += 1.75 * (s / w - v[i]); }
+  /* เก็บเฉพาะก้อนที่ต่อกับจุดที่แตะ */
+  const keep = new Uint8Array(M), q = [...fg]; for (const i of q) keep[i] = 1; while (q.length) { const i = q.pop(), x = i % N; for (const j of [x > 0 ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) if (j >= 0 && j < M && !keep[j] && v[j] > .2) { keep[j] = 1; q.push(j); } }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const X = Math.min(N - 1, Math.max(0, x / 2 - .25)), Y = Math.min(N - 1, Math.max(0, y / 2 - .25)), a = X | 0, b = Y | 0, a1 = Math.min(N - 1, a + 1), b1 = Math.min(N - 1, b + 1), e = X - a, f = Y - b, h = (i) => keep[i] ? Math.min(1, Math.max(0, v[i])) : 0, z = (h(b * N + a) * (1 - e) + h(b * N + a1) * e) * (1 - f) + (h(b1 * N + a) * (1 - e) + h(b1 * N + a1) * e) * f, i = (y * n + x) * 4; o.fill(Math.round(Math.min(1, Math.max(0, (z - .2) / .35)) * 255), i, i + 4); }
+  return o; } };
+if (typeof module !== 'undefined') module.exports.Subject = Subject;
+/* คนและสิ่งที่แตะรวมกัน: m = หน้ากาก who = เจอคนไหม */
+Person.find = (p, px, turn, tap) => { const m = Person.mask(p, px, turn); return { m: tap ? Subject.mask(px, m, tap) : m, who: !!m }; };
 /* ภาพสดเรียกผ่าน Worker หน้าจอจึงไม่สะดุด */
-if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) { let p = null; const go = fetch('person.bin').then(r => r.arrayBuffer()).then(b => p = new Person(b)); self.onmessage = async e => { try { await go; self.postMessage(Person.mask(p, e.data.px, e.data.turn)); } catch { self.postMessage(undefined); } }; }
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) { let p = null; const go = fetch('person.bin').then(r => r.arrayBuffer()).then(b => p = new Person(b)); self.onmessage = async e => { try { await go; self.postMessage(Person.find(p, e.data.px, e.data.turn, e.data.tap)); } catch { self.postMessage(undefined); } }; }
