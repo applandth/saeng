@@ -88,11 +88,16 @@ class Engine {
     if (kv || kh) { const px = x - .5, py = y - .5, k = (1 + kh * px * .9 + kv * py * .9) * (1 + .45 * Math.max(Math.abs(kv), Math.abs(kh))); x = px / k + .5; y = py / k + .5; }
     const q = r.rot === 1 ? [1 - y, x] : r.rot === 2 ? [1 - x, 1 - y] : r.rot === 3 ? [y, 1 - x] : [x, y]; if (r.flip) q[0] = 1 - q[0]; return [...q.map(v => Math.min(.999, Math.max(0, v))), r.osize ?? .3, s.w / s.h];
   }
+  /* อ่านภาพเล็กกลับมาโดยไม่ให้ภาพสดหยุดรอการ์ดจอ → Promise<RGBA> หรือ null rect ใช้กับ uFlip แถวแรก = บนสุดเมื่อ flip เป็น 1 */
+  async grab(from, rect, w, h, flip = 1) { const gl = this.gl, slot = flip ? 'gq' : 'mf'; this[slot] = this.fbo(this[slot], w, h, false, false); gl.disable(gl.BLEND); this.bind(this[slot]); this.use('copy').tex('uTex', from.t).f('uFlip', flip).f('uRect', ...rect).draw();
+    const b = gl.createBuffer(), n = w * h * 4; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); let ok = false;
+    for (let i = 0; i < 60 && f && !gl.isContextLost(); i++) { await new Promise(k => setTimeout(k, 5)); const s = gl.clientWaitSync(f, 0, 0); if (s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) { ok = true; break; } if (s === gl.WAIT_FAILED) break; }
+    let a = null; if (ok) { a = new Uint8Array(n); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, a); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); } gl.deleteSync(f); gl.deleteBuffer(b); return a; }
   maskPx() { const gl = this.gl; this.mf = this.fbo(this.mf, 256, 256, false, false); this.blit(this.src, this.mf); const a = new Uint8Array(262144); gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; }
   mask(r, off) {
     if (off || !wantsPerson(r)) { if (!off) this.sees = null; return null; }
     if (this.isLive) { const t = performance.now(); if (this.wk === undefined) try { this.wk = new Worker('person.js'); this.wk.onmessage = e => { this.wb = false; const d = e.data; this.liveOn = !!d?.m; if (d?.m) this.put(this.maskL, 256, 256, d.m); if (d) { this.sees = d.who; this.onsee?.(); } }; this.wk.onerror = () => { this.wk = null; }; } catch { this.wk = null; }
-      if (this.wk && (!this.wb || t - this.wt > 6000) && !(t - this.wt < 100)) { this.wb = true; this.wt = t; this.wk.postMessage({ px: this.maskPx(), turn: r.rot, tap: this.tapAt(r) }); } return this.liveOn ? this.maskL : null; }
+      if (this.wk && (!this.wb || t - this.wt > 6000) && !(t - this.wt < 100)) { this.wb = true; this.wt = t; const turn = r.rot, tap = this.tapAt(r); this.grab(this.src, [0, 0, 1, 1], 256, 256, 0).catch(() => null).then(px => { if (px) this.wk?.postMessage({ px, turn, tap }); else this.wb = false; }); } return this.liveOn ? this.maskL : null; }
     const tap = this.tapAt(r), k = [this.src.t, this.srcV, r.rot, String(tap)]; if (!k.every((x, i) => x === this.mk[i])) { if (!this.person) { this.needPerson(r).then(() => this.onsee?.(true)); return null; } const { m, who } = Person.find(this.person, this.maskPx(), r.rot, tap); this.mk = k; this.stillWho = who; this.stillOn = !!m; if (m) this.put(this.maskS, 256, 256, m); } this.sees = this.stillWho; return this.stillOn ? this.maskS : null;
   }
   size(r, src = this.src) {

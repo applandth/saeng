@@ -63,4 +63,4 @@ if (typeof module !== 'undefined') module.exports.Subject = Subject;
 /* คนและสิ่งที่แตะรวมกัน: m = หน้ากาก who = เจอคนไหม */
 Person.find = (p, px, turn, tap) => { const m = Person.mask(p, px, turn); return { m: tap ? Subject.mask(px, m, tap) : m, who: !!m }; };
 /* ภาพสดเรียกผ่าน Worker หน้าจอจึงไม่สะดุด */
-if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) { let p = null; const go = fetch('person.bin').then(r => r.arrayBuffer()).then(b => p = new Person(b)); self.onmessage = async e => { try { await go; self.postMessage(Person.find(p, e.data.px, e.data.turn, e.data.tap)); } catch { self.postMessage(undefined); } }; }
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope && self.name !== 'coach') { let p = null; const go = fetch('person.bin').then(r => r.arrayBuffer()).then(b => p = new Person(b)); self.onmessage = async e => { try { await go; self.postMessage(Person.find(p, e.data.px, e.data.turn, e.data.tap)); } catch { self.postMessage(undefined); } }; }
